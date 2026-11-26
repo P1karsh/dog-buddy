@@ -4,7 +4,7 @@
     {
       "name": "dev-preview",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "5178", "--bind", "127.0.0.1"],
+      "runtimeArgs": ["tools/dev_server.py", "5178"],
       "port": 5178
     }
   ]

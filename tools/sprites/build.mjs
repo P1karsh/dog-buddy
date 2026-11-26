@@ -78,8 +78,10 @@ ANIMS.forEach((a, row) => {
 mkdirSync(join(root, 'sprites'), { recursive: true });
 const builtBreeds = new Set();
 const sheetData = {}; // base64 PNGs for the self-contained preview page
+const builtSheets = {}; // raw sheets, for the README showcase image
 for (const s of SHEETS) {
   const { sheet, marks, boxes } = buildSheet(s);
+  builtSheets[s.id] = sheet;
   const png = encodePNG(sheet);
   writeFileSync(join(root, 'sprites', `${s.id}.png`), png);
   sheetData[s.id] = png.toString('base64');
@@ -103,6 +105,32 @@ for (const s of SHEETS) {
     mkdirSync(previewDir, { recursive: true });
     writeFileSync(join(previewDir, `${s.id}.png`), encodePNG(upscale(bg, 3)));
   }
+}
+
+// README showcase: one row of dogs mid-trick, transparent background, 4x pixels.
+{
+  const SHOW = [
+    ['golden', 'sit_happy', 0], ['golden', 'roll', 12], ['bernese', 'shake', 4], ['bernese', 'belly_up', 3],
+    ['lab-yellow', 'grin', 8], ['lab-black', 'spin', 0], ['lab-chocolate', 'walk', 1],
+  ];
+  const trim = 8; // cells have empty space at the sides
+  const w = CELL_W - trim * 2;
+  const top = 8;
+  const h = CELL_H - top;
+  const row = blank(SHOW.length * w, h);
+  SHOW.forEach(([id, anim, frame], i) => {
+    const cell = blank(CELL_W, CELL_H);
+    const r = meta.anims[anim].row;
+    const src = builtSheets[id];
+    for (let y = 0; y < CELL_H; y++) {
+      const s0 = ((r * CELL_H + y) * src.w + frame * CELL_W) * 4;
+      cell.data.set(src.data.subarray(s0, s0 + CELL_W * 4), y * CELL_W * 4);
+    }
+    blit(row, cell, i * w - trim, -top);
+  });
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  writeFileSync(join(root, 'docs', 'showcase.png'), encodePNG(upscale(row, 4)));
+  console.log('docs/showcase.png');
 }
 
 // FX sheet: one row per effect.

@@ -183,6 +183,21 @@ body.off .hero-dog { opacity: .45; filter: grayscale(.6); }
 .chip input:checked + span::before { content: "✓ "; color: var(--accent); }
 .chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* ---- Show off ---- */
+.tricks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.trick {
+  padding: 7px 4px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, transform .1s;
+}
+.trick:hover { border-color: var(--accent); background: var(--accent-soft); }
+.trick:active { transform: translateY(1px); }
+
 /* ---- Custom sites ---- */
 .custom { display: grid; gap: 6px; }
 .field-label { font-size: 12px; font-weight: 700; color: var(--muted); }

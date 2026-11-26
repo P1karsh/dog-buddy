@@ -24,7 +24,8 @@
     return new Blob([bytes], { type: 'image/png' });
   });
 
-  const SCALE = 3;
+  // Pixel size comes from the Size setting (Small 3x, Medium 4x, Large 5x).
+  const dogScale = () => (S.SIZES[settings.size] || S.SIZES.small).scale;
   const META = DS.META;
 
   // ---- Lines -------------------------------------------------------------------
@@ -187,7 +188,7 @@
 
   function mountDog() {
     dog?.destroy();
-    dog = DS.create(settings.breed, settings.labCoat, { scale: SCALE });
+    dog = DS.create(settings.breed, settings.labCoat, { scale: dogScale() });
     ui.wrap.replaceChildren(dog.el, ui.hit);
     dog.onChange = layoutHit;
     busy = false;
@@ -214,6 +215,7 @@
     timeouts.forEach(clearTimeout);
     intervals.forEach(clearInterval);
     try { chrome.storage.onChanged.removeListener(onStorage); } catch { /* extension reloaded */ }
+    try { chrome.runtime.onMessage.removeListener(onMessage); } catch { /* extension reloaded */ }
     removeEventListener('resize', onResize);
     document.removeEventListener('visibilitychange', onVisibility);
     teardownUI();
@@ -336,9 +338,12 @@
   }
 
   // Little pixel effects (hearts, z's, dust, sparkles) that drift and fade.
-  function spawnFx(name, x, y, { frame = 0, dx = 0, dy = -26, ms = 900, scale = 2, delay = 0 } = {}) {
+  function spawnFx(name, x, y, { frame = 0, dx = 0, dy = -26, ms = 900, scale, delay = 0 } = {}) {
     if (!ui) return;
-    const c = DS.fx(name, frame, scale);
+    const k = dogScale() / 3; // effects grow with the dog's size setting
+    dx *= k;
+    dy *= k;
+    const c = DS.fx(name, frame, Math.max(2, Math.round((scale || 2) * k)));
     c.className = 'fx';
     ui.stage.append(c);
     const at = (fx, fy) => `translate(${snap(x + fx) - c.width / (2 * (globalThis.devicePixelRatio || 1))}px, ${snap(y + fy)}px)`;
@@ -381,6 +386,7 @@
     busy = false;
     settle();
     if (pendingShake) { pendingShake = false; handshake(); } // a right-click that came in mid-trick
+    else if (pendingTrick) { const t = pendingTrick; pendingTrick = null; showOff(t); } // a show-off button press
     return true;
   }
 
@@ -456,6 +462,30 @@
       await shakePaw(d);
       if (napping) await d.play('lie_down');
     });
+  }
+
+  // Side panel "Show off" buttons: do this trick right now (waking up for it if napping).
+  let pendingTrick = null;
+  function showOff(t) {
+    if (!dog || booping || dragging) return false;
+    if (t === 'shake') { handshake(); return true; }
+    if (offer) offer.resolve(false); // stop waiting for a paw shake
+    if (busy) { pendingTrick = t; return true; }
+    hush();
+    perform(async (d) => {
+      const napping = rest === 'sleep';
+      if (napping) {
+        await d.play('wake');
+        await d.play('stand_front');
+      }
+      await doTrick(d, t);
+      if (napping) await d.play('lie_down');
+    });
+    return true;
+  }
+
+  function onMessage(msg, sender, sendResponse) {
+    if (msg?.type === 'dog:trick') sendResponse({ ok: showOff(msg.trick) });
   }
 
   // ---- Big tricks ---------------------------------------------------------------------------
@@ -848,7 +878,7 @@
   // The big red "close this tab" button the dog presses (pixel art, from sprites/fx.png).
   // Frames: 0 up, 1 pressed, 2 pressed and lit.
   function makeButton() {
-    const spr = DS.fxSprite('button', SCALE);
+    const spr = DS.fxSprite('button', dogScale());
     const size = META.fx.cell * spr.scale;
     const left = snap(innerWidth - 24 - size);
     const top = snap(60);
@@ -978,8 +1008,8 @@
     settings = next;
     if (!next.enabled) { teardownUI(); return; }
     if (!ui) { buildUI(); return; }
-    if (!booping && (next.breed !== prev.breed || next.labCoat !== prev.labCoat)) {
-      mountDog();
+    if (!booping && (next.breed !== prev.breed || next.labCoat !== prev.labCoat || next.size !== prev.size)) {
+      mountDog(); // new dog or new size: rebuild at the right pixel scale
       dog.ready.then(() => { hearts(); perform((d) => d.play('hop')); });
       return;
     }
@@ -1015,6 +1045,7 @@
     } catch { return; }
     if (!alive) return;
     chrome.storage.onChanged.addListener(onStorage);
+    chrome.runtime.onMessage.addListener(onMessage);
     addEventListener('resize', onResize);
     document.addEventListener('visibilitychange', onVisibility);
     if (settings.enabled) buildUI();

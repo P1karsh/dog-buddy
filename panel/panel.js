@@ -28,7 +28,7 @@
     return S.save(patch);
   }
 
-  // Picking a dog also picks its default name (Bruno for a yellow Lab, Biscuit otherwise),
+  // Picking a dog also picks its default name (Golden for the Golden, Bruno for a yellow Lab, Biscuit otherwise),
   // unless you've given them a name of your own.
   function renameFor(breed, coat) {
     return S.isDefaultName(settings.name) ? { name: S.defaultName(breed, coat) } : {};
@@ -90,6 +90,47 @@
     for (const m of S.SLEEP_OPTIONS) {
       $('sleepAfter').append(new Option(`${m} min away`, String(m)));
     }
+    for (const [id, size] of Object.entries(S.SIZES)) {
+      $('size').append(new Option(size.label, id));
+    }
+  }
+
+  // ---- Show off: make the dog on the current page do a trick now ----------------------------
+  const SHOW_OFF = [
+    ['spin', 'Spin'], ['hop', 'Hop'], ['bow', 'Bow'], ['roll', 'Roll'],
+    ['belly', 'Belly up'], ['shake', 'Shake'], ['bark', 'Bark'], ['happy', 'Happy'],
+    ['grin', 'Grin'], // the Lab's alone
+  ];
+  let tricksFor = '';
+  function renderTricks() {
+    if (tricksFor === settings.breed) return;
+    tricksFor = settings.breed;
+    const buttons = SHOW_OFF.filter(([id]) => id !== 'grin' || settings.breed === 'lab').map(([id, label]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'trick';
+      b.textContent = label;
+      b.addEventListener('click', () => sendTrick(id));
+      return b;
+    });
+    $('tricks').replaceChildren(...buttons);
+  }
+
+  function showTrickError(text) {
+    $('trickError').textContent = text || '';
+    $('trickError').hidden = !text;
+  }
+
+  async function sendTrick(trick) {
+    showTrickError('');
+    if (!settings.enabled) { showTrickError('Turn the dog on first (switch at the top).'); return; }
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const res = await chrome.tabs.sendMessage(tab.id, { type: 'dog:trick', trick });
+      if (!res?.ok) showTrickError("He's busy right now. Try again in a second.");
+    } catch {
+      showTrickError("Open a regular web page first. The dog can't appear on this one.");
+    }
   }
 
   // ---- Render --------------------------------------------------------------------------
@@ -126,6 +167,8 @@
     $('autoSleep').checked = s.autoSleep;
     $('sleepBody').classList.toggle('dim', !s.autoSleep);
     $('sleepAfter').value = String(s.sleepAfterMin);
+    $('size').value = s.size;
+    renderTricks();
 
     renderMinis();
     renderHero();
@@ -341,6 +384,7 @@
     $('grace').addEventListener('change', (e) => save({ graceMinutes: Number(e.target.value) }));
     $('autoSleep').addEventListener('change', (e) => save({ autoSleep: e.target.checked }));
     $('sleepAfter').addEventListener('change', (e) => save({ sleepAfterMin: Number(e.target.value) }));
+    $('size').addEventListener('change', (e) => save({ size: e.target.value }));
     $('resetPos').addEventListener('click', async () => {
       await chrome.storage.local.set({ position: S.DEFAULT_POSITION });
       const b = $('resetPos');

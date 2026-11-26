@@ -5,7 +5,8 @@ globalThis.DogSettings = (() => {
     enabled: true,
     breed: 'golden',          // golden | bernese | lab
     labCoat: 'yellow',        // yellow | black | chocolate (lab only)
-    name: 'Biscuit',
+    size: 'small',            // small | medium | large (3x / 4x / 5x pixels)
+    name: 'Golden',
     activity: 'cheer',        // cheer | nap
     patrol: true,             // close short-form video tabs
     sites: { youtube: true, instagram: true, tiktok: true },
@@ -19,6 +20,8 @@ globalThis.DogSettings = (() => {
   const DEFAULT_POSITION = { x: 0.8, y: 0 };
   const GRACE_OPTIONS = [0, 1, 2, 5, 10, 15, 30];
   const SLEEP_OPTIONS = [1, 2, 5, 10, 15];
+  // How many screen pixels each sprite pixel gets.
+  const SIZES = { small: { label: 'Small', scale: 3 }, medium: { label: 'Medium', scale: 4 }, large: { label: 'Large', scale: 5 } };
 
   const SITES = {
     youtube: {
@@ -35,10 +38,11 @@ globalThis.DogSettings = (() => {
     },
   };
 
-  // Easter egg: a yellow Lab is called Bruno by default; every other dog is Biscuit.
-  const DEFAULT_NAMES = ['Biscuit', 'Bruno'];
+  // Default names: the Golden is Golden, a yellow Lab is Bruno (easter egg), every other dog is Biscuit.
+  const DEFAULT_NAMES = ['Golden', 'Bruno', 'Biscuit'];
   function defaultName(breed, coat) {
-    return breed === 'lab' && (coat || 'yellow') === 'yellow' ? 'Bruno' : 'Biscuit';
+    if (breed === 'lab' && (coat || 'yellow') === 'yellow') return 'Bruno';
+    return breed === 'golden' ? 'Golden' : 'Biscuit';
   }
   // True while the name is still one we picked (so it follows the breed), not one you typed.
   function isDefaultName(name) {
@@ -131,7 +135,7 @@ globalThis.DogSettings = (() => {
   }
 
   return {
-    DEFAULTS, DEFAULT_POSITION, GRACE_OPTIONS, SLEEP_OPTIONS, SITES, MAX_CUSTOM_SITES,
+    DEFAULTS, DEFAULT_POSITION, GRACE_OPTIONS, SLEEP_OPTIONS, SIZES, SITES, MAX_CUSTOM_SITES,
     todayKey, merge, todayValue, normalizeSite, shortFormSite, load, save, fmtTime,
     defaultName, isDefaultName,
   };

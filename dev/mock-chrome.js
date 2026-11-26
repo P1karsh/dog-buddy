@@ -8,6 +8,7 @@
   }
   const store = {};
   const listeners = new Set();
+  const tabListeners = new Set();
   const clone = (v) => (v === undefined ? undefined : structuredClone(v));
   const today = () => {
     const d = new Date();
@@ -54,6 +55,17 @@
           return { ok: true };
         }
         return undefined;
+      },
+      // the page dog listens here for messages "sent to its tab"
+      onMessage: { addListener: (fn) => tabListeners.add(fn), removeListener: (fn) => tabListeners.delete(fn) },
+    },
+    tabs: {
+      async query() { return [{ id: 1 }]; },
+      sendMessage(tabId, msg) {
+        return new Promise((resolve, reject) => {
+          if (!tabListeners.size) { reject(new Error('no receiver')); return; }
+          tabListeners.forEach((fn) => fn(msg, { tab: { id: tabId } }, resolve));
+        });
       },
     },
   };

@@ -101,7 +101,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // ---- Install / update ----------------------------------------------------------------
 chrome.runtime.onInstalled.addListener(async () => {
   const { settings } = await chrome.storage.local.get('settings');
-  await chrome.storage.local.set({ settings: S.merge(settings), away: false });
+  const s = S.merge(settings);
+  // a name we picked (not one you typed) follows the current defaults, e.g. Biscuit -> Golden
+  if (S.isDefaultName(s.name)) s.name = S.defaultName(s.breed, s.labCoat);
+  await chrome.storage.local.set({ settings: s, away: false });
   await applyIdleSettings();
   await setupActionClick();
   // Put the dog on tabs that were already open (they'd otherwise need a refresh).
