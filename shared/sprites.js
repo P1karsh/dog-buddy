@@ -82,7 +82,7 @@ globalThis.DogSprites = (() => {
           }
         }
         tick();
-      }, meta.ms[frame]);
+      }, meta.ms[frame] / (api.rate > 0 ? api.rate : 1));
     }
 
     function start(name) {
@@ -101,6 +101,7 @@ globalThis.DogSprites = (() => {
       ready: load(id).then((bitmap) => { img = bitmap; draw(); }),
       get anim() { return anim; },
       get scale() { return ps.css; },
+      rate: 1, // playback speed (2 = twice as fast), e.g. quicker legs when he runs faster
       size: () => ({ w: CELL.w * ps.css, h: CELL.h * ps.css }),
       // Loop an animation (and come back to it after one-shots).
       loop(name) {

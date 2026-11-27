@@ -8,6 +8,7 @@ globalThis.DogSettings = (() => {
     size: 'small',            // small | medium | large (3x / 4x / 5x pixels)
     name: 'Golden',
     activity: 'cheer',        // cheer | nap
+    dodge: true,              // shuffle over a little when he's covering text, pictures or buttons
     patrol: true,             // close short-form video tabs
     sites: { youtube: true, instagram: true, tiktok: true },
     customSites: [],          // your own extra sites, e.g. "reddit.com" or "facebook.com/reel"
@@ -38,11 +39,13 @@ globalThis.DogSettings = (() => {
     },
   };
 
-  // Default names: the Golden is Golden, a yellow Lab is Bruno (easter egg), every other dog is Biscuit.
-  const DEFAULT_NAMES = ['Golden', 'Bruno', 'Biscuit'];
+  // Default names: the Golden is Golden, the Bernese is Bomb, a yellow Lab is Bruno (easter egg),
+  // and the other Labs are Biscuit.
+  const DEFAULT_NAMES = ['Golden', 'Bomb', 'Bruno', 'Biscuit'];
   function defaultName(breed, coat) {
-    if (breed === 'lab' && (coat || 'yellow') === 'yellow') return 'Bruno';
-    return breed === 'golden' ? 'Golden' : 'Biscuit';
+    if (breed === 'golden') return 'Golden';
+    if (breed === 'bernese') return 'Bomb';
+    return (coat || 'yellow') === 'yellow' ? 'Bruno' : 'Biscuit';
   }
   // True while the name is still one we picked (so it follows the breed), not one you typed.
   function isDefaultName(name) {

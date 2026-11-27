@@ -28,7 +28,7 @@
     return S.save(patch);
   }
 
-  // Picking a dog also picks its default name (Golden for the Golden, Bruno for a yellow Lab, Biscuit otherwise),
+  // Picking a dog also picks its default name (Golden, Bomb for the Bernese, Bruno for a yellow Lab, Biscuit for the other Labs),
   // unless you've given them a name of your own.
   function renameFor(breed, coat) {
     return S.isDefaultName(settings.name) ? { name: S.defaultName(breed, coat) } : {};
@@ -116,21 +116,48 @@
     $('tricks').replaceChildren(...buttons);
   }
 
-  function showTrickError(text) {
-    $('trickError').textContent = text || '';
-    $('trickError').hidden = !text;
+  function showError(id, text) {
+    $(id).textContent = text || '';
+    $(id).hidden = !text;
+  }
+
+  // Send a message to the dog on the page you're looking at; problems show up in errorId.
+  async function tellDog(msg, errorId) {
+    showError(errorId, '');
+    if (!settings.enabled) { showError(errorId, 'Turn the dog on first (switch at the top).'); return null; }
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      return await chrome.tabs.sendMessage(tab.id, msg);
+    } catch {
+      showError(errorId, "Open a regular web page first. The dog can't appear on this one.");
+      return null;
+    }
   }
 
   async function sendTrick(trick) {
-    showTrickError('');
-    if (!settings.enabled) { showTrickError('Turn the dog on first (switch at the top).'); return; }
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      const res = await chrome.tabs.sendMessage(tab.id, { type: 'dog:trick', trick });
-      if (!res?.ok) showTrickError("He's busy right now. Try again in a second.");
-    } catch {
-      showTrickError("Open a regular web page first. The dog can't appear on this one.");
+    const res = await tellDog({ type: 'dog:trick', trick }, 'trickError');
+    if (res && !res.ok) showError('trickError', "He's busy right now. Try again in a second.");
+  }
+
+  // Play mode: the button starts a chase, or stops one that's running.
+  let playing = false;
+  function renderPlay() {
+    $('playLabel').textContent = playing ? 'Stop playing' : 'Play mode';
+    $('play').setAttribute('aria-pressed', String(playing));
+    $('playHint').textContent = playing
+      ? 'Move your mouse over the page and run!'
+      : 'Chases your mouse and boops it, again and again, until you stop.';
+  }
+  async function togglePlay() {
+    if (playing) {
+      await tellDog({ type: 'dog:play-stop' }, 'modeError');
+      playing = false; // in case that page has gone away
+      chrome.storage.local.set({ playing: false });
+      renderPlay();
+      return;
     }
+    const res = await tellDog({ type: 'dog:play' }, 'modeError');
+    if (res && !res.ok) showError('modeError', "He's busy right now. Try again in a second.");
   }
 
   // ---- Render --------------------------------------------------------------------------
@@ -156,7 +183,8 @@
     if (document.activeElement !== $('name')) $('name').value = s.name;
     $('name').placeholder = S.defaultName(s.breed, s.labCoat);
 
-    document.querySelectorAll('.choice').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.activity === s.activity)));
+    document.querySelectorAll('.choice[data-activity]').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.activity === s.activity)));
+    $('dodge').setAttribute('aria-pressed', String(s.dodge));
 
     $('patrol').checked = s.patrol;
     $('patrolBody').classList.toggle('dim', !s.patrol);
@@ -372,9 +400,10 @@
     $('name').addEventListener('blur', () => {
       if (!settings.name.trim()) save({ name: S.defaultName(settings.breed, settings.labCoat) });
     });
-    document.querySelectorAll('.choice').forEach((c) => {
+    document.querySelectorAll('.choice[data-activity]').forEach((c) => {
       c.addEventListener('click', () => save({ activity: c.dataset.activity }));
     });
+    $('dodge').addEventListener('click', () => save({ dodge: !settings.dodge }));
     $('patrol').addEventListener('change', (e) => save({ patrol: e.target.checked }));
     $('addSite').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -385,6 +414,8 @@
     $('autoSleep').addEventListener('change', (e) => save({ autoSleep: e.target.checked }));
     $('sleepAfter').addEventListener('change', (e) => save({ sleepAfterMin: Number(e.target.value) }));
     $('size').addEventListener('change', (e) => save({ size: e.target.value }));
+    $('play').addEventListener('click', togglePlay);
+    chrome.storage.local.get('playing').then((r) => { playing = !!r.playing; renderPlay(); });
     $('resetPos').addEventListener('click', async () => {
       await chrome.storage.local.set({ position: S.DEFAULT_POSITION });
       const b = $('resetPos');
@@ -414,6 +445,10 @@
       if (ch.scrollTime) {
         stats.scrollMs = S.todayValue(ch.scrollTime.newValue, 'ms');
         renderStats();
+      }
+      if (ch.playing) {
+        playing = !!ch.playing.newValue;
+        renderPlay();
       }
     });
   }

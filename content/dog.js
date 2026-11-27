@@ -194,6 +194,7 @@
     busy = false;
     rest = desiredRest();
     dog.loop(restAnim());
+    nudge = { x: 0, y: 0 };
     placeFromFraction();
     dog.ready.catch(() => {}); // a failed load just leaves the canvas empty
   }
@@ -218,6 +219,8 @@
     try { chrome.runtime.onMessage.removeListener(onMessage); } catch { /* extension reloaded */ }
     removeEventListener('resize', onResize);
     document.removeEventListener('visibilitychange', onVisibility);
+    document.removeEventListener('scroll', onPageScroll, true);
+    clearTimeout(scrollQuiet);
     teardownUI();
   }
 
@@ -229,10 +232,24 @@
     return { minX: -w * 0.18, maxX: innerWidth - w * 0.82, minY: 6 - head, maxY: innerHeight - feetY() - 4 };
   }
 
+  // Home is the spot you dragged him to. On each page he may sit a little way from it (nudge)
+  // so he isn't covering what you're reading; see "Staying out of the way" below.
+  let nudge = { x: 0, y: 0 };
+
+  function homeXY() {
+    const b = bounds();
+    return { x: b.minX + position.x * (b.maxX - b.minX), y: b.minY + position.y * (b.maxY - b.minY), b };
+  }
+
+  function spotXY() {
+    const h = homeXY();
+    return { x: clamp(h.x + nudge.x, h.b.minX, h.b.maxX), y: clamp(h.y + nudge.y, h.b.minY, h.b.maxY) };
+  }
+
   function placeFromFraction() {
     if (!ui || !dog) return;
-    const b = bounds();
-    moveTo(b.minX + position.x * (b.maxX - b.minX), b.minY + position.y * (b.maxY - b.minY));
+    const p = spotXY();
+    moveTo(p.x, p.y);
   }
 
   function moveTo(x, y) {
@@ -486,6 +503,133 @@
 
   function onMessage(msg, sender, sendResponse) {
     if (msg?.type === 'dog:trick') sendResponse({ ok: showOff(msg.trick) });
+    else if (msg?.type === 'dog:play') sendResponse({ ok: startPlay() });
+    else if (msg?.type === 'dog:play-stop') { play?.stop(); sendResponse({ ok: true }); }
+  }
+
+  // ---- Play mode: he chases your mouse around the page and boops it ---------------------------
+  const CHASE_SPEED = 240;   // px per second, at the start of a game
+  const CHASE_SPEEDUP = 0.1;  // 10% faster after every boop...
+  const CHASE_MAX = 1.5;      // ...up to 1.5x. Each new game starts slow again.
+  const PLAY_IDLE_MS = 45000; // the game ends by itself if the mouse sits still (or off the page) this long
+  const PLAY_REARM_PX = 24;   // after a boop, move the mouse this far and he's after you again
+  let play = null;           // { stop } while playing
+  let cursor = null;
+  let cursorAt = 0;
+  const onCursor = (e) => { cursor = { x: e.clientX, y: e.clientY }; cursorAt = performance.now(); };
+  const setPlaying = (on) => { try { chrome.storage.local.set({ playing: on }).catch(() => {}); } catch { /* reloaded */ } };
+
+  function startPlay() {
+    if (!dog || booping || dragging || play) return false;
+    if (offer) offer.resolve(false);
+    if (busy) return false;
+    hush();
+    // the panel's Stop button can end the game at any point, even before the chase starts
+    const game = { stopped: false, onStop: null, stop() { this.stopped = true; this.onStop?.(); } };
+    play = game;
+    perform(async (d) => {
+      ui.wrap.classList.add('busy'); // let the mouse pass through him while he chases it
+      setPlaying(true);
+      cursor = null;
+      addEventListener('pointermove', onCursor, { capture: true, passive: true });
+      try {
+        if (rest === 'sleep') await d.play('wake');
+        say(pick(['Catch me if you can! 🐾', "Play time! Where's your mouse?", 'Ooh, a mouse! 🐾']), 2600);
+        await d.play('bark');
+        // Chase, boop, catch his breath for a second, and go again, until you press Stop
+        // (or leave the mouse alone for a long while).
+        let boops = 0;
+        let caughtAt = null;
+        const hits = META.anims.boop_nose.hits;
+        while (!game.stopped && alive && ui && dog === d) {
+          const speed = CHASE_SPEED * Math.min(CHASE_MAX, 1 + CHASE_SPEEDUP * boops);
+          if (!(await chase(d, caughtAt, speed))) break;
+          caughtAt = cursor && { ...cursor };
+          boops++;
+          d.loop('stand');
+          await d.play('boop_nose', {
+            onFrame: (i) => {
+              if (!hits.includes(i)) return;
+              const n = d.noseTip();
+              pop('boop!', pos.x + n.x, pos.y + n.y - 28);
+              spawnFx('star', pos.x + n.x, pos.y + n.y - 6, { frame: 1, dy: -8, ms: 300 });
+            },
+          });
+          hearts();
+          say(boops === 1
+            ? pick(['Boop! Got you 🐾', 'Gotcha! 🐾', 'Boop! I win!'])
+            : pick([`Boop #${boops}! 🐾`, 'Got you again!', 'Too slow! 🐾', 'Boop boop!']), 1600);
+          await loopFor(d, 'sit_happy', 1000); // a second to catch his breath, then after you again
+        }
+        if (alive && ui && dog === d) {
+          if (boops) say(`Good game! ${boops} boop${boops === 1 ? '' : 's'} 🐾`, 2400);
+          else if (!game.stopped) say('You win this time! 🐾', 2200);
+        }
+        // back to normal: home to his spot, face you, catch his breath
+        await walkHome();
+        await d.play('stand_front');
+        await loopFor(d, 'sit_pant', 1000);
+        if (rest === 'sleep') await d.play('lie_down');
+      } finally {
+        removeEventListener('pointermove', onCursor, true);
+        play = null;
+        ui?.wrap.classList.remove('busy');
+        setPlaying(false);
+      }
+    });
+    return true;
+  }
+
+  // Walk towards the mouse until his nose reaches it. Resolves true if he caught it, false if
+  // the game was stopped or the mouse sat still for too long. After a boop (caughtAt), he waits
+  // where he is until the mouse moves away from that spot.
+  function chase(d, caughtAt = null, speed = CHASE_SPEED) {
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      let last = t0;
+      let waiting = !!caughtAt;
+      let anim = null;
+      let done = false;
+      const finish = (caught) => {
+        if (done) return;
+        done = true;
+        d.rate = 1;
+        resolve(caught);
+      };
+      d.rate = speed / CHASE_SPEED; // faster dog, faster legs
+      if (play?.stopped) { finish(false); return; }
+      if (play) play.onStop = () => finish(false);
+      const step = (now) => {
+        if (done) return;
+        if (!alive || !ui || dog !== d || now - Math.max(t0, cursorAt) > PLAY_IDLE_MS) { finish(false); return; }
+        const dt = Math.min(50, now - last) / 1000;
+        last = now;
+        if (!cursor) { requestAnimationFrame(step); return; } // waiting for the mouse to come onto the page
+        if (waiting) {
+          if (Math.hypot(cursor.x - caughtAt.x, cursor.y - caughtAt.y) < PLAY_REARM_PX) { requestAnimationFrame(step); return; }
+          waiting = false; // you ran: after you!
+        }
+        // face the mouse (with a little slack so he doesn't flip back and forth)
+        const mid = pos.x + d.size().w / 2;
+        if (cursor.x < mid - 12 && !d.isLeft()) d.facing('left');
+        else if (cursor.x > mid + 12 && d.isLeft()) d.facing('right');
+        // aim so his nose ends up on the mouse
+        const nose = d.noseTip();
+        const b = bounds();
+        const tx = clamp(cursor.x - nose.x, b.minX, b.maxX);
+        const ty = clamp(cursor.y - nose.y, b.minY, b.maxY);
+        const dx = tx - pos.x;
+        const dy = ty - pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 4) { finish(true); return; }
+        const move = Math.min(dist, speed * dt);
+        moveTo(pos.x + (dx / dist) * move, pos.y + (dy / dist) * move);
+        const want = Math.abs(dx) >= Math.abs(dy) * 0.7 ? 'walk' : dy > 0 ? 'walk_front' : 'walk_back';
+        if (want !== anim) { anim = want; d.loop(want); }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
   }
 
   // ---- Big tricks ---------------------------------------------------------------------------
@@ -770,6 +914,8 @@
       if (!moved && !picked) { onClick(); return; }
       dragging = false;
       ui.wrap.classList.remove('dragging');
+      nudge = { x: 0, y: 0 };
+      leaveBe = true;
       savePosition();
       dog.release();
       perform(async (d) => {
@@ -824,8 +970,133 @@
 
   function walkHome() {
     if (!ui || !dog) return Promise.resolve();
-    const b = bounds();
-    return walkTo(b.minX + position.x * (b.maxX - b.minX), b.minY + position.y * (b.maxY - b.minY));
+    const p = spotXY();
+    return walkTo(p.x, p.y);
+  }
+
+  // ---- Staying out of the way ---------------------------------------------------------------
+  // Every so often (and when you stop scrolling) he checks what's under him. If he's been sitting
+  // on text, pictures, video or buttons for a moment, he looks for the clearest spot close to
+  // home and walks a few steps over. Small moves only, and never while you're playing with him.
+  const DODGE_CHECK_MS = 1500;
+  const DODGE_AFTER_MS = 1200;    // only for things that stay under him, not a passing menu
+  const DODGE_COOLDOWN_MS = 4000;
+  const DODGE_MIN_COVER = 0.12;   // how much of him has to be over content before he moves
+  const SORRY_LINES = ['Oops, was I in the way?', 'Scooting over! 🐾', "Don't mind me! 🐾"];
+  const SOLID_TAGS = new Set(['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'EMBED', 'OBJECT', 'PICTURE', 'INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
+  const textRange = document.createRange();
+  let blockedSince = 0;
+  let lastDodge = 0;
+  let leaveBe = false;            // you just put him here yourself: leave him until you scroll
+  let saidSorry = false;
+  let scrollQuiet = null;
+
+  // Is there something worth seeing at this point on the page (ignoring the dog)?
+  function contentAt(x, y) {
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return 0;
+    let el = null;
+    for (const e of document.elementsFromPoint(x, y)) if (e !== ui.host) { el = e; break; }
+    // look inside other components' shadow DOM too
+    for (let i = 0; el?.shadowRoot && i < 8; i++) {
+      const inner = el.shadowRoot.elementsFromPoint(x, y).find((e) => e !== el);
+      if (!inner) break;
+      el = inner;
+    }
+    if (!el || el === document.documentElement || el === document.body) return 0;
+    if (el instanceof SVGElement || SOLID_TAGS.has(el.tagName) || el.isContentEditable) return 1;
+    // text: only where the letters actually are, not the empty space around a paragraph
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.data.trim()) continue;
+      textRange.selectNodeContents(n);
+      for (const r of textRange.getClientRects()) {
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return 1;
+      }
+    }
+    return 0;
+  }
+
+  // The dog's body at (x, y), trimmed a little since the corners of his box are see-through.
+  function footprint(x, y) {
+    const b = dog.box();
+    const ix = b.w * 0.12;
+    const iy = b.h * 0.1;
+    return { l: x + b.x + ix, t: y + b.y + iy, r: x + b.x + b.w - ix, b: y + b.y + b.h - iy };
+  }
+
+  const sampleStep = () => { const b = dog.box(); return Math.max(8, Math.round(Math.min(b.w, b.h) / 6)); };
+
+  function scanArea(l, t, r, b, step) {
+    const pts = [];
+    for (let y = t + step / 2; y < b; y += step) for (let x = l + step / 2; x < r; x += step) pts.push({ x, y, v: contentAt(x, y) });
+    return pts;
+  }
+
+  // How much of a footprint is over content (0..1).
+  function cover(pts, f) {
+    let n = 0;
+    let hit = 0;
+    for (const p of pts) if (p.x >= f.l && p.x < f.r && p.y >= f.t && p.y < f.b) { n++; hit += p.v; }
+    return n ? hit / n : 0;
+  }
+
+  // The clearest spot within a short walk of home, preferring to stay close to home and to him.
+  function findClearSpot(here) {
+    const box = dog.box();
+    const rx = Math.max(box.w * 1.25, 90);
+    const ry = Math.max(box.h * 0.8, 56);
+    const home = homeXY();
+    const step = sampleStep();
+    const fh = footprint(home.x, home.y);
+    const pts = scanArea(fh.l - rx, fh.t - ry, fh.r + rx, fh.b + ry, step);
+    let best = null;
+    for (let oy = -ry; oy <= ry + 0.1; oy += step) {
+      for (let ox = -rx; ox <= rx + 0.1; ox += step) {
+        const x = clamp(home.x + ox, home.b.minX, home.b.maxX);
+        const y = clamp(home.y + oy, home.b.minY, home.b.maxY);
+        const c = cover(pts, footprint(x, y));
+        const cost = c + 0.12 * Math.hypot((x - home.x) / rx, (y - home.y) / ry) + 0.08 * Math.hypot((x - pos.x) / rx, (y - pos.y) / ry);
+        if (!best || cost < best.cost) best = { x, y, c, cost };
+      }
+    }
+    // only worth the walk if it's clearly better and actually somewhere else
+    if (!best || here - best.c < 0.15 || Math.hypot(best.x - pos.x, best.y - pos.y) < step) return null;
+    return { ...best, home };
+  }
+
+  function canDodge() {
+    return settings.dodge && ui && dog && !busy && !booping && !dragging && !play && !offer && !away
+      && !hoverAt && !leaveBe && visibleNow() && !onShortForm();
+  }
+
+  function checkSpot() {
+    if (!alive || !canDodge()) { blockedSince = 0; return; }
+    const now = performance.now();
+    const f = footprint(pos.x, pos.y);
+    const here = cover(scanArea(f.l, f.t, f.r, f.b, sampleStep()), f);
+    if (here < DODGE_MIN_COVER) { blockedSince = 0; return; }
+    if (!blockedSince) { blockedSince = now; return; }
+    if (now - blockedSince < DODGE_AFTER_MS || now - lastDodge < DODGE_COOLDOWN_MS) return;
+    blockedSince = 0;
+    const spot = findClearSpot(here);
+    if (!spot) return;
+    lastDodge = now;
+    perform(async (d) => {
+      const sleeping = rest === 'sleep';
+      if (sleeping) await d.play('wake');
+      else if (!saidSorry) { saidSorry = true; if (Math.random() < 0.6) say(pick(SORRY_LINES), 1800); }
+      nudge = { x: spot.x - spot.home.x, y: spot.y - spot.home.y };
+      await walkTo(spot.x, spot.y, { speed: 90 });
+      await d.play('stand_front');
+      if (sleeping) await d.play('lie_down');
+    });
+  }
+
+  // When you stop scrolling, look again soon (the page under him just changed).
+  function onPageScroll() {
+    leaveBe = false;
+    blockedSince = 0;
+    clearTimeout(scrollQuiet);
+    scrollQuiet = setTimeout(() => { checkSpot(); scrollQuiet = setTimeout(checkSpot, DODGE_AFTER_MS + 50); }, 600);
   }
 
   // ---- No-scroll patrol -------------------------------------------------------------------
@@ -1013,6 +1284,11 @@
       dog.ready.then(() => { hearts(); perform((d) => d.play('hop')); });
       return;
     }
+    if (prev.dodge && !next.dodge && (nudge.x || nudge.y)) {
+      nudge = { x: 0, y: 0 };
+      perform(async (d) => { await walkHome(); await d.play('stand_front'); });
+      return;
+    }
     updateRest();
   }
 
@@ -1021,6 +1297,7 @@
     if (changes.settings) applySettings(S.merge(changes.settings.newValue), settings);
     if (changes.position && !dragging && !booping) {
       position = changes.position.newValue || S.DEFAULT_POSITION;
+      if (!leaveBe) nudge = { x: 0, y: 0 };
       placeFromFraction();
     }
     if (changes.away) {
@@ -1048,13 +1325,15 @@
     chrome.runtime.onMessage.addListener(onMessage);
     addEventListener('resize', onResize);
     document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('scroll', onPageScroll, { capture: true, passive: true });
     if (settings.enabled) buildUI();
     // Dev playground only: lets dev/playground.html trigger tricks on demand. In the real
     // extension this script runs in an isolated world, so pages can't reach it.
     if (globalThis.__dogDev) {
-      globalThis.__dogDev.api = { trick: (t) => perform((d) => doTrick(d, t)), handshake, anim: () => dog?.anim, busy: () => busy };
+      globalThis.__dogDev.api = { trick: (t) => perform((d) => doTrick(d, t)), handshake, anim: () => dog?.anim, busy: () => busy, pos: () => ({ ...pos, nose: dog?.noseTip(), box: dog?.box() }), rate: () => dog?.rate };
     }
     every(tick, 1000);
+    every(checkSpot, DODGE_CHECK_MS);
     scheduleCheer(true);
     scheduleFidget();
     scheduleBlink();

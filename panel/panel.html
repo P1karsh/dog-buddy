@@ -63,6 +63,21 @@
   </section>
 
   <section class="card">
+    <h2>Modes</h2>
+    <div class="choices">
+      <button type="button" class="choice" id="play" aria-pressed="false">
+        <b id="playLabel">Play mode</b>
+        <small id="playHint">Chases your mouse and boops it, again and again, until you stop.</small>
+      </button>
+      <button type="button" class="choice" id="dodge" aria-pressed="true">
+        <b>Stay out of the way</b>
+        <small>Scoots over a little when sitting on text, pictures or buttons.</small>
+      </button>
+    </div>
+    <p class="error" id="modeError" role="alert" hidden></p>
+  </section>
+
+  <section class="card">
     <div class="row">
       <h2>No-scroll patrol</h2>
       <label class="switch">
